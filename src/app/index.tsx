@@ -18,7 +18,7 @@ export default function CartScreen() {
           </View>
         )}
 
-        <Text style={styles.title}>Cart (Arvan OTA test)</Text>
+        <Text style={styles.title}>Cart (QA OTA preview)</Text>
         <Text style={styles.count}>{count} items</Text>
 
         <View style={styles.stepper}>
