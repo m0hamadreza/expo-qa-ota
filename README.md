@@ -176,7 +176,22 @@ Packages read token so the workflow can run `npm ci`.
 
 - Put xprem behind **HTTPS** and drop `usesCleartextTraffic` / `EOAS_ALLOW_INSECURE_UPLOAD_URLS`.
 - Back up `DB_KEYS_MASTER_KEY_B64`: it encrypts the signing key, and losing it means new builds.
-- Use object storage (S3/MinIO) instead of the local volume, and a real release keystore.
+- Use object storage for OTA bundles and assets, and a real release keystore.
+
+### Store OTA files in Arvancloud
+
+In `infra/.env`, set `S3_BUCKET_NAME`, `AWS_BASE_ENDPOINT`, `AWS_REGION`,
+`AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` for the private bucket. Use the
+regional S3 API endpoint shown in [Arvancloud Access Management](https://docs.arvancloud.ir/en/object-storage/dashboard/#access-management).
+xprem uses path-style requests and provides time-limited signed download URLs.
+
+For an existing server, pause OTA publishing and copy the contents of
+`infra/data/updates/` into the bucket root, preserving relative paths. Verify
+the uploaded files before setting `STORAGE_MODE=s3` in `infra/.env`. Run
+`npm run infra:up` to apply the change, then check that a previously published
+update can still be downloaded. Keep the local files until the migration has
+been verified. The manifest endpoint, channels, and signing keys continue to use
+the existing xprem server and Postgres database.
 
 ---
 
