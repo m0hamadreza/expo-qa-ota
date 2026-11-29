@@ -1,4 +1,5 @@
-# Publishes every pushed branch as an OTA update to the xprem server.
+# Publishes pushed branches as OTA updates to the xprem server.
+# The main commit goes to all eligible QA devices and 10% of production devices.
 #
 # Off until you set it up (the server is on your laptop for now, which GitHub's
 # cloud runners can't reach). To turn it on:
@@ -13,7 +14,8 @@ name: Publish OTA update
 
 on:
   push:
-    branches: ['**']
+    # qa-main is reserved as the QA copy of Git main. qa/main would normalize to it.
+    branches: ['**', '!qa-main', '!qa/main']
 
 concurrency:
   group: ota-${{ github.ref }}
@@ -32,7 +34,15 @@ jobs:
       - run: npm ci
         env:
           NODE_AUTH_TOKEN: ${{ secrets.DESIGN_SYSTEM_READ_TOKEN }}
-      - run: node scripts/publish.mjs --platform android
+      - name: Publish Android OTA update
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            node scripts/publish.mjs --platform android --branch qa-main
+            node scripts/publish.mjs --platform android --branch main --rollout-percentage 10
+          else
+            node scripts/publish.mjs --platform android
+          fi
         env:
           EOO_TOKEN: ${{ secrets.EOO_TOKEN }}
           XPREM_URL: ${{ vars.XPREM_URL }}

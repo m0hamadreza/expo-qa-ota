@@ -6,7 +6,7 @@
 //   2. create the app "expo-qa-ota" (signing keys stored in the DB)
 //   3. download the code-signing certificate -> certs/certificate.pem
 //   4. create an API token for publishing -> .env.local (EOO_TOKEN)
-//   5. create branch "main" and channels:  production -> main,  qa -> main
+//   5. create the OTA branches and default mappings: production -> main, qa -> qa-main
 //   6. enable branch surfing on "qa" for every branch ("*")
 //
 // Usage: npm run infra:bootstrap
@@ -113,16 +113,19 @@ writeEnvFile(localEnvFile, { XPREM_APP_ID: appId, XPREM_URL: lanUrl });
 console.log(`✓ XPREM_APP_ID / XPREM_URL (${lanUrl}) saved to .env.local`);
 
 // 5. branch + channels
-await api('POST', `${scope}/branches`, { branchName: 'main' }, { okStatuses: [400, 409] });
+const channelBranches = { production: 'main', qa: 'qa-main' };
+for (const branchName of Object.values(channelBranches)) {
+  await api('POST', `${scope}/branches`, { branchName }, { okStatuses: [400, 409] });
+}
 const channels = (await api('GET', `${scope}/channels`)) ?? [];
 const channelList = Array.isArray(channels) ? channels : (channels.channels ?? []);
-for (const name of ['production', 'qa']) {
+for (const [name, branchName] of Object.entries(channelBranches)) {
   if (channelList.some((c) => c.releaseChannelName === name)) {
     console.log(`✓ channel ${name} already exists`);
     continue;
   }
-  await api('POST', `${scope}/channels`, { channelName: name, branchName: 'main' });
-  console.log(`✓ channel ${name} -> main`);
+  await api('POST', `${scope}/channels`, { channelName: name, branchName });
+  console.log(`✓ channel ${name} -> ${branchName}`);
 }
 
 // 6. branch surfing on qa only

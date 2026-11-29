@@ -44,11 +44,11 @@ function setSkipFlag(on: boolean) {
 }
 
 /**
- * The branch the "qa" channel points at (infra/bootstrap.mjs). The server leaves
- * it out of /branch_lists, so it is added here; picking it clears the pin
- * instead of pinning, which puts the device back on the channel's default.
+ * The QA default carries Git main and is stored as qa-main on xprem. Show it as
+ * main on both new and existing servers. Selecting it clears the preview pin.
  */
 const CHANNEL_BRANCH = 'main';
+const QA_MAIN_BRANCH = 'qa-main';
 
 type Row = { name: string; lastUpdateAt?: string; isDefault?: boolean };
 
@@ -74,12 +74,13 @@ export const BranchGateEntryContext = createContext<Props['onEnter'] | null>(nul
 export function BranchGate({ onEnter }: Props) {
   const config = useMemo(() => readConfig(), []);
   const loaded = useMemo(() => readLoadedState(), []);
+  const loadedBranch = loaded.branch === QA_MAIN_BRANCH ? CHANNEL_BRANCH : loaded.branch;
 
   const [checkingFlag, setCheckingFlag] = useState(true);
   const [branches, setBranches] = useState<SurfableBranch[] | null>(null);
   const [surfingOff, setSurfingOff] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [selected, setSelected] = useState<string | null>(loaded.branch);
+  const [selected, setSelected] = useState<string | null>(loadedBranch);
   const [entering, setEntering] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -115,7 +116,7 @@ export function BranchGate({ onEnter }: Props) {
   }, [load]);
 
   const enter = useCallback(async () => {
-    if (!config || selected === null || selected === loaded.branch) {
+    if (!config || selected === null || selected === loadedBranch) {
       onEnter();
       return;
     }
@@ -136,7 +137,7 @@ export function BranchGate({ onEnter }: Props) {
       setError((cause as Error).message);
       setEntering(false);
     }
-  }, [config, selected, loaded.branch, onEnter]);
+  }, [config, selected, loadedBranch, onEnter]);
 
   if (checkingFlag) {
     return (
@@ -146,12 +147,10 @@ export function BranchGate({ onEnter }: Props) {
     );
   }
 
-  const switching = selected !== null && selected !== loaded.branch;
+  const switching = selected !== null && selected !== loadedBranch;
   const rows: Row[] = [
-    ...(branches?.some((b) => b.name === CHANNEL_BRANCH)
-      ? []
-      : [{ name: CHANNEL_BRANCH, isDefault: true }]),
-    ...(branches ?? []),
+    { name: CHANNEL_BRANCH, isDefault: true },
+    ...(branches ?? []).filter(({ name }) => name !== CHANNEL_BRANCH && name !== QA_MAIN_BRANCH),
   ];
 
   return (
@@ -162,7 +161,7 @@ export function BranchGate({ onEnter }: Props) {
         </View>
         <Text style={styles.title}>Choose a branch</Text>
         <Text style={styles.subtitle}>
-          Running now: <Text style={styles.bold}>{loaded.branch ?? 'embedded build'}</Text>
+          Running now: <Text style={styles.bold}>{loadedBranch ?? 'embedded build'}</Text>
           {Updates.runtimeVersion ? `  ·  runtime ${Updates.runtimeVersion}` : ''}
         </Text>
       </View>
@@ -201,7 +200,7 @@ export function BranchGate({ onEnter }: Props) {
           }
           renderItem={({ item }: { item: Row }) => {
             const isSelected = item.name === selected;
-            const isRunning = item.name === loaded.branch;
+            const isRunning = item.name === loadedBranch;
             return (
               <Pressable
                 onPress={() => setSelected(item.name)}

@@ -4,6 +4,7 @@
 //   npm run publish:ota                 -> branch = current git branch
 //   npm run publish:ota -- --branch x   -> explicit branch name
 //   npm run publish:ota -- --platform all
+//   npm run publish:ota -- --branch main --rollout-percentage 10
 //
 // The xprem branch gets the git branch name (with "/" turned into "-"), so QA
 // sees "fix-button" in the app for the GitHub branch "fix/button".
@@ -15,10 +16,24 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const args = process.argv.slice(2);
 
 function arg(name, fallback) {
-  const i = process.argv.indexOf(`--${name}`);
-  return i > -1 ? process.argv[i + 1] : fallback;
+  const i = args.indexOf(`--${name}`);
+  return i > -1 ? args[i + 1] : fallback;
+}
+
+const rolloutFlag = '--rollout-percentage';
+const rolloutIndex = args.findIndex((value) => value === rolloutFlag || value.startsWith(`${rolloutFlag}=`));
+let rolloutPercentage;
+if (rolloutIndex !== -1) {
+  const flag = args[rolloutIndex];
+  const value = flag === rolloutFlag ? args[rolloutIndex + 1] : flag.slice(rolloutFlag.length + 1);
+  rolloutPercentage = Number(value);
+  if (!/^\d+$/.test(value ?? '') || rolloutPercentage < 1 || rolloutPercentage > 99) {
+    console.error(`${rolloutFlag} requires a whole number from 1 to 99.`);
+    process.exit(1);
+  }
 }
 
 // .env.local (from `npm run infra:bootstrap`) holds EOO_TOKEN, XPREM_URL, XPREM_APP_ID.
@@ -56,12 +71,16 @@ const platform = arg('platform', 'android');
 const sha = git('rev-parse', '--short', 'HEAD');
 const subject = git('log', '-1', '--format=%s');
 const message = `${sha} ${subject}`;
+const publishArgs = ['eoas', 'publish', '--branch', branch, '--platform', platform, '-m', message, '--nonInteractive'];
+if (rolloutPercentage !== undefined) {
+  publishArgs.push(rolloutFlag, String(rolloutPercentage));
+}
 
 console.log(`\n▶ Publishing "${branch}" (${message}) for ${platform} to ${env.XPREM_URL ?? '?'}\n`);
 
 const result = spawnSync(
   'npx',
-  ['eoas', 'publish', '--branch', branch, '--platform', platform, '-m', message, '--nonInteractive'],
+  publishArgs,
   {
     cwd: root,
     stdio: 'inherit',
@@ -75,7 +94,11 @@ const result = spawnSync(
   },
 );
 
-if (result.status === 0) {
+if (result.status === 0 && rolloutPercentage !== undefined) {
+  console.log(`\n✓ Published to "${branch}" for ${rolloutPercentage}% of eligible devices. Manage the rollout in the xprem dashboard.`);
+} else if (result.status === 0 && branch === 'qa-main') {
+  console.log('\n✓ Published to qa-main for all eligible QA devices on the default branch.');
+} else if (result.status === 0) {
   console.log(
     branch === 'main'
       ? '\n✓ Published to main -> production users get it on their next app launch.'

@@ -4,7 +4,7 @@ A learning project: one Expo app, three build variants, and a **self-hosted** ov
 
 - **Development build** ("OTA Demo Dev"): connects to Metro for local development.
 - **QA build** ("OTA Demo QA"): opens on a branch picker. Testers pick a published branch, tap **Enter app**, and the app opens with that branch's code. Branches are switched only there, never inside the app.
-- **Production build** ("OTA Demo"): what users install. It only gets what is on `main`.
+- **Production build** ("OTA Demo"): receives OTA releases from `main`, starting at 10% of compatible Android devices.
 - **Update server**: [xprem](https://www.xprem.dev/) (open source, Expo Updates protocol), running in Docker on your machine (later: your own server).
 
 > خلاصه فارسی پایین صفحه است.
@@ -12,17 +12,16 @@ A learning project: one Expo app, three build variants, and a **self-hosted** ov
 ## How it works
 
 ```
-git push fix/button ─► npm run publish:ota ─► xprem branch "fix-button"
-                                               │
-QA app      (channel "qa", branch surfing *) ──┤  picks any branch → reloads with it
-Production  (channel "production" → main) ─────┘  always gets the latest "main"
+Git main ──► xprem qa-main ──► qa channel          (100% of eligible devices)
+         └─► xprem main ─────► production channel  (starts at 10%)
+Git fix/button ──► xprem fix-button ──► available in the QA branch picker
 ```
 
 | xprem concept | here |
 |---|---|
-| **branch** | one per git branch (`/` becomes `-`, so `fix/button` → `fix-button`) |
+| **branch** | Git `main` publishes to `qa-main` and `main`. Preview names replace `/` with `-`, so `fix/button` becomes `fix-button`. |
 | **channel** | baked into the APK: `qa` or `production` |
-| **channel → branch** | both channels point at `main` |
+| **channel → branch** | `qa` → `qa-main`, `production` → `main` |
 | **branch surfing** | enabled on `qa` only, pattern `*`. The start screen `src/BranchGate.tsx` uses `@xprem/control-center` to list and switch branches |
 | **runtimeVersion** | `1.1.0` in `app.config.ts`. Updates only reach builds with the same value |
 
@@ -147,12 +146,11 @@ a QA branch before merging.
    ```
 3. QA opens the **QA app** → the start screen lists the branches → picks `fix-button` → **Enter app** → the app reloads with the fix and opens. To change branch again, close the app fully and reopen it.
    The picker lives in the JS bundle, so a branch only shows it if it was published from code that includes `src/BranchGate.tsx`.
-4. QA approves → merge into `main` → publish `main`:
+4. After QA approves, merge into `main` and push it to trigger CI.
    ```bash
    git checkout main && git merge fix/button && git push
-   npm run publish:ota
    ```
-5. Production users get the update in the background on next launch. A banner offers to restart right away.
+5. QA devices following the default branch can get the update on the next launch. The production rollout starts at 10%. Use **Updates → Manage rollout** in xprem to increase the percentage or finish the rollout. Finish or revert the active rollout before publishing the next production update for the same runtime version and platform.
 
 The tree must be clean to publish (every update matches a commit).
 
@@ -163,9 +161,13 @@ EOO_TOKEN=... npx eoas republish --branch main --platform android
 ```
 The dashboard can do the same, and also partial rollouts (`--rollout-percentage`).
 
-## CI (later)
+## CI
 
-`.github/workflows/publish-ota.yml` publishes every pushed branch. It stays off until the repo variable `XPREM_URL` is set. GitHub's cloud runners can't reach your laptop. Either run xprem on a real server, or register a self-hosted runner on your Mac and set `RUNNER=self-hosted`.
+`.github/workflows/publish-ota.yml` publishes Android updates. A push to `main` publishes the same commit to `qa-main` at 100% and then to `main` with `--rollout-percentage 10`. Preview branches publish to their own OTA branches. The Git names `qa-main` and `qa/main` are reserved for the QA destination.
+
+Bootstrap maps new QA channels to `qa-main`. On an existing xprem server where `qa` still points at `main`, seed `qa-main` with the currently served updates for each supported runtime version and platform, then change the branch mapping of `qa` to `qa-main` in the dashboard. The APKs keep their existing channel headers.
+
+CI stays off until the repo variable `XPREM_URL` is set. GitHub's cloud runners can't reach your laptop. Either run xprem on a real server, or register a self-hosted runner on your Mac and set `RUNNER=self-hosted`.
 
 Set the GitHub Actions repository secret `DESIGN_SYSTEM_READ_TOKEN` to a GitHub
 Packages read token so the workflow can run `npm ci`.
@@ -174,7 +176,22 @@ Packages read token so the workflow can run `npm ci`.
 
 - Put xprem behind **HTTPS** and drop `usesCleartextTraffic` / `EOAS_ALLOW_INSECURE_UPLOAD_URLS`.
 - Back up `DB_KEYS_MASTER_KEY_B64`: it encrypts the signing key, and losing it means new builds.
-- Use object storage (S3/MinIO) instead of the local volume, and a real release keystore.
+- Use object storage for OTA bundles and assets, and a real release keystore.
+
+### Store OTA files in Arvancloud
+
+In `infra/.env`, set `S3_BUCKET_NAME`, `AWS_BASE_ENDPOINT`, `AWS_REGION`,
+`AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY` for the private bucket. Use the
+regional S3 API endpoint shown in [Arvancloud Access Management](https://docs.arvancloud.ir/en/object-storage/dashboard/#access-management).
+xprem uses path-style requests and provides time-limited signed download URLs.
+
+For an existing server, pause OTA publishing and copy the contents of
+`infra/data/updates/` into the bucket root, preserving relative paths. Verify
+the uploaded files before setting `STORAGE_MODE=s3` in `infra/.env`. Run
+`npm run infra:up` to apply the change, then check that a previously published
+update can still be downloaded. Keep the local files until the migration has
+been verified. The manifest endpoint, channels, and signing keys continue to use
+the existing xprem server and Postgres database.
 
 ---
 
@@ -186,5 +203,5 @@ Packages read token so the workflow can run `npm ci`.
 - سرور آپدیت **xprem** با Docker روی سیستم خودت بالا میاد (`npm run infra:up`) و `npm run infra:bootstrap` همه‌چیز رو تنظیم می‌کنه.
 - هر برنچ git با `npm run publish:ota` روی سرور منتشر می‌شه (`/` تبدیل به `-` می‌شه).
 - اپ QA با صفحه‌ی انتخاب برنچ باز می‌شه: تیم QA برنچ رو انتخاب می‌کنه، «Enter app» رو می‌زنه و اپ با کد همون برنچ باز می‌شه. داخل خود اپ برنچ عوض نمی‌شه؛ برای عوض کردن، اپ رو کامل ببند و دوباره باز کن.
-- بعد از تأیید QA، merge به `main` و `npm run publish:ota` روی main. کاربرهای Production دفعه بعد که اپ رو باز کنن آپدیت رو می‌گیرن.
+- بعد از merge و push به `main`، CI همون commit اندروید رو روی `qa-main` برای ۱۰۰٪ دستگاه‌های سازگار QA و روی `main` برای ۱۰٪ دستگاه‌های سازگار Production منتشر می‌کنه. درصد Production از داشبورد xprem قابل افزایشه.
 - OTA فقط JS و asset رو عوض می‌کنه. تغییر native یعنی بالا بردن `runtimeVersion` و build جدید.
